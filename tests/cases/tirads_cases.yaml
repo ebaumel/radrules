@@ -1,0 +1,237 @@
+# RadRules TI-RADS Stress-Test Case Library
+# Validates the rule engine against known gold-standard classifications.
+#
+# Each case includes:
+#   - id: unique case identifier
+#   - description: clinical scenario
+#   - trap: what scoring error this case is designed to catch
+#   - features: input feature values
+#   - nodule_size_mm: optional size for management recommendation testing
+#   - expected_points: correct total score
+#   - expected_category: correct TR category
+#   - expected_special_rules: rules that should be applied
+#
+# Source: Adapted from Gemini conversation stress-test library (TC-01 to TC-05)
+# with additional cases covering edge cases identified in analysis.
+#
+# All point values verified against Tessler FN et al. ACR TI-RADS 2017.
+
+system: acr_tirads
+version: 2017
+
+cases:
+
+  - id: TC-01
+    description: >
+      Solid, hyperechoic, taller-than-wide nodule with punctate echogenic foci.
+      Classic high-suspicion feature combination.
+    trap: >
+      Tests additive logic for shape (3 pts) and punctate foci (3 pts).
+      A common error is to not apply full points for taller-than-wide.
+    features:
+      composition: solid_or_almost_solid
+      echogenicity: hyperechoic_or_isoechoic
+      shape: taller_than_wide
+      margin: smooth
+      echogenic_foci:
+        - punctate_echogenic_foci
+    nodule_size_mm: 12
+    expected_points: 9
+    expected_category: TR5
+    expected_fna_recommended: true
+    expected_special_rules: []
+    point_breakdown:
+      composition: 2
+      echogenicity: 1
+      shape: 3
+      margin: 0
+      echogenic_foci: 3
+
+  - id: TC-02
+    description: >
+      Mixed cystic/solid nodule with isoechoic solid component, wider-than-tall,
+      ill-defined margins, no echogenic foci.
+    trap: >
+      Tests that "ill-defined" margin scores 0 (not 2). A common error is to
+      conflate ill-defined with lobulated/irregular.
+    features:
+      composition: mixed_cystic_and_solid
+      echogenicity: hyperechoic_or_isoechoic
+      shape: wider_than_tall
+      margin: ill_defined
+      echogenic_foci:
+        - none_or_large_comet_tail
+    nodule_size_mm: 18
+    expected_points: 2
+    expected_category: TR2
+    expected_fna_recommended: false
+    expected_special_rules: []
+    point_breakdown:
+      composition: 1
+      echogenicity: 1
+      shape: 0
+      margin: 0
+      echogenic_foci: 0
+
+  - id: TC-03
+    description: >
+      Spongiform nodule with a coincident macrocalcification.
+    trap: >
+      Tests the spongiform override rule. The macrocalcification (normally 1 pt)
+      must NOT be scored. Spongiform → TR1 regardless of all other features.
+      A common error is to score the macrocalcification and arrive at TR2.
+    features:
+      composition: spongiform
+      echogenicity: hyperechoic_or_isoechoic
+      shape: wider_than_tall
+      margin: smooth
+      echogenic_foci:
+        - macrocalcifications
+    nodule_size_mm: 22
+    expected_points: 0
+    expected_category: TR1
+    expected_fna_recommended: false
+    expected_special_rules:
+      - "Spongiform Override"
+    point_breakdown:
+      composition: 0
+      echogenicity: "(not scored — override)"
+      shape: "(not scored — override)"
+      margin: "(not scored — override)"
+      echogenic_foci: "(not scored — override)"
+
+  - id: TC-04
+    description: >
+      Solid, very hypoechoic nodule. Wider-than-tall. Lobulated margins.
+      Peripheral (rim) calcifications.
+    trap: >
+      Tests that "very hypoechoic" (3 pts) is correctly distinguished from
+      "hypoechoic" (2 pts), and that peripheral calcifications (2 pts) are
+      correctly scored above macrocalcifications (1 pt).
+    features:
+      composition: solid_or_almost_solid
+      echogenicity: very_hypoechoic
+      shape: wider_than_tall
+      margin: lobulated_or_irregular
+      echogenic_foci:
+        - peripheral_calcifications
+    nodule_size_mm: 14
+    expected_points: 9
+    expected_category: TR5
+    expected_fna_recommended: true
+    expected_special_rules: []
+    point_breakdown:
+      composition: 2
+      echogenicity: 3
+      shape: 0
+      margin: 2
+      echogenic_foci: 2
+
+  - id: TC-05
+    description: >
+      Purely cystic anechoic nodule with large comet-tail artifacts.
+    trap: >
+      Tests that comet-tail artifacts score 0 (benign finding). A common error
+      is to score comet-tail artifacts as echogenic foci (3 pts). Must distinguish
+      large comet-tail artifacts (0 pts, benign) from punctate echogenic foci (3 pts).
+    features:
+      composition: cystic_or_almost_cystic
+      echogenicity: anechoic
+      shape: wider_than_tall
+      margin: smooth
+      echogenic_foci:
+        - none_or_large_comet_tail
+    nodule_size_mm: 30
+    expected_points: 0
+    expected_category: TR1
+    expected_fna_recommended: false
+    expected_special_rules: []
+    point_breakdown:
+      composition: 0
+      echogenicity: 0
+      shape: 0
+      margin: 0
+      echogenic_foci: 0
+
+  - id: TC-06
+    description: >
+      Solid, hypoechoic nodule with BOTH macrocalcifications AND punctate echogenic foci.
+      Tests multi-select additive scoring for echogenic foci.
+    trap: >
+      Tests that echogenic foci are summed additively when multiple types are present.
+      Macrocalcifications (1 pt) + punctate foci (3 pts) = 4 pts for this category.
+      A common error is to take only the highest type (3 pts) → total 7 pts (still TR5
+      but for wrong reason) or to miss the addition entirely.
+      In this case: composition 2 + echo 2 + shape 0 + margin 0 + foci 4 = 8 pts.
+    features:
+      composition: solid_or_almost_solid
+      echogenicity: hypoechoic
+      shape: wider_than_tall
+      margin: smooth
+      echogenic_foci:
+        - macrocalcifications
+        - punctate_echogenic_foci
+    nodule_size_mm: 18
+    expected_points: 8
+    expected_category: TR5
+    expected_fna_recommended: true
+    expected_special_rules: []
+    point_breakdown:
+      composition: 2
+      echogenicity: 2
+      shape: 0
+      margin: 0
+      echogenic_foci: 4
+
+  - id: TC-07
+    description: >
+      Score gap case: mixed cystic/solid, anechoic, wider-than-tall,
+      smooth, no echogenic foci. Total = 1 point.
+    trap: >
+      Tests Special Rule 3 (score gap). A raw score of 1 has no corresponding
+      TR category. Must be classified as TR2 by rule.
+    features:
+      composition: mixed_cystic_and_solid
+      echogenicity: anechoic
+      shape: wider_than_tall
+      margin: smooth
+      echogenic_foci:
+        - none_or_large_comet_tail
+    nodule_size_mm: 25
+    expected_points: 1
+    expected_category: TR2
+    expected_fna_recommended: false
+    expected_special_rules:
+      - "Score Gap Rule"
+    point_breakdown:
+      composition: 1
+      echogenicity: 0
+      shape: 0
+      margin: 0
+      echogenic_foci: 0
+
+  - id: TC-08
+    description: >
+      Solid nodule with extrathyroidal extension and punctate echogenic foci.
+      Tests the highest-point margin option.
+    trap: >
+      Tests that extrathyroidal extension (3 pts) is correctly scored and not
+      confused with lobulated/irregular (2 pts).
+    features:
+      composition: solid_or_almost_solid
+      echogenicity: hypoechoic
+      shape: taller_than_wide
+      margin: extrathyroidal_extension
+      echogenic_foci:
+        - punctate_echogenic_foci
+    nodule_size_mm: 15
+    expected_points: 13
+    expected_category: TR5
+    expected_fna_recommended: true
+    expected_special_rules: []
+    point_breakdown:
+      composition: 2
+      echogenicity: 2
+      shape: 3
+      margin: 3
+      echogenic_foci: 3

@@ -674,8 +674,8 @@ def _key_to_label(key: str) -> str:
 
 
 def _estimate_tokens(text: str) -> int:
-    """Rough token estimate: ~4 characters per token."""
-    return len(text) // 4
+    """Rough token estimate: ~1.3 characters per token (Claude tokenizer average)."""
+    return int(len(text) / 1.3)
 
 
 # ---------------------------------------------------------------------------

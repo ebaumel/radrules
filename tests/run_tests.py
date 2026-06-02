@@ -59,15 +59,21 @@ def run_tests(cases_path: Path, verbose: bool = False) -> bool:
         trap = case.get("trap", "").strip().replace("\n", " ")
         features = case["features"]
         nodule_size_mm = case.get("nodule_size_mm")
+        ambiguous_features = case.get("ambiguous_features")
         expected_points = case["expected_points"]
         expected_category = case["expected_category"]
         expected_fna = case.get("expected_fna_recommended")
         expected_rules = case.get("expected_special_rules", [])
+        expected_flags = case.get("expected_flags", [])
 
         case_errors = []
 
         try:
-            result = engine.classify(features, nodule_size_mm=nodule_size_mm)
+            result = engine.classify(
+                features,
+                nodule_size_mm=nodule_size_mm,
+                ambiguous_features=ambiguous_features,
+            )
         except Exception as e:
             failed += 1
             errors.append(f"{case_id}: EXCEPTION — {e}")
@@ -102,6 +108,32 @@ def run_tests(cases_path: Path, verbose: bool = False) -> bool:
             if not matched:
                 case_errors.append(
                     f"expected special rule containing '{rule_keyword}' — not applied"
+                )
+
+        # --- Check expected flags ---
+        for flag_keyword in expected_flags:
+            matched = any(
+                flag_keyword.lower() in f.lower()
+                for f in result.flags
+            )
+            if not matched:
+                case_errors.append(
+                    f"expected flag containing '{flag_keyword}' — not present"
+                )
+
+        # --- Check per-feature point breakdown ---
+        expected_breakdown = case.get("point_breakdown", {})
+        for feat, expected_pts in expected_breakdown.items():
+            if not isinstance(expected_pts, int):
+                continue  # skip sentinels like "(not scored — override)"
+            actual_pts = result.feature_breakdown.get(feat)
+            if actual_pts is None:
+                case_errors.append(
+                    f"breakdown: feature '{feat}' missing from result"
+                )
+            elif actual_pts != expected_pts:
+                case_errors.append(
+                    f"breakdown[{feat}]: expected {expected_pts}, got {actual_pts}"
                 )
 
         if case_errors:

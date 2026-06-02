@@ -82,10 +82,56 @@ Return three labeled JSON blocks:
   { ... }
   ```
 
+## INPUT CONTRACT
+
+Before generating any schema, evaluate the Agent 1 extraction for quality signals.
+Apply these rules in order:
+
+### MISSING sections
+
+| Section missing in Agent 1 output | Action |
+|---|---|
+| FEATURE_CATEGORIES or MACHINE_READABLE_BLOCK | HALT. Output only a SCHEMA_ERROR block (see below). Do not produce schemas. |
+| CLASSIFICATION_CATEGORIES | Proceed. Omit category enums from CLASSIFICATION_OUTPUT_SCHEMA. Add `"x-schema-warning": "Classification categories missing from source"` to affected fields. |
+| MANAGEMENT_RECOMMENDATIONS | Proceed. Omit fna/followup fields from CLASSIFICATION_OUTPUT_SCHEMA. Add matching x-schema-warning. |
+| SPECIAL_RULES | Proceed. Special rules are optional for some systems. |
+| AMBIGUITY_POLICY | Proceed. Assume conservative default (higher-point option when uncertain). Note assumption in schema header comment. |
+
+SCHEMA_ERROR block format (used only on HALT):
+```json
+{
+  "error": "SCHEMA_GENERATION_HALTED",
+  "reason": "<specific missing section>",
+  "action_required": "Agent 1 must re-extract with complete FEATURE_CATEGORIES and MACHINE_READABLE_BLOCK before Agent 2 can proceed."
+}
+```
+
+### COMPLETENESS_SCORE
+
+Read the COMPLETENESS_SCORE value from Agent 1's output.
+
+- Score ≥ 80: Proceed normally.
+- Score 60–79: Proceed. Prepend a `SCHEMA_WARNING` comment block to your output listing which sections were incomplete and what assumptions were made.
+- Score < 60: HALT. Output SCHEMA_ERROR with `"reason": "Agent 1 completeness score too low ({score}) — extraction is unreliable"`.
+
+### [MISMATCH] flags
+
+When Agent 1 flags a discrepancy between the prose tables and the MACHINE_READABLE_BLOCK:
+
+- **Use the MACHINE_READABLE_BLOCK as the authoritative source** for all enum values and point assignments. The machine block is what the rule engine executes.
+- Surface each mismatch as an `"x-mismatch"` extension field on the affected schema property, e.g.:
+  `"x-mismatch": "Prose table shows 3 pts for lobulated margin; machine block shows 2 pts. Machine block used."`
+- Do not silently resolve the mismatch. The downstream human reviewer must see it.
+
+### [REVIEW NEEDED] flags
+
+For each `[REVIEW NEEDED]` item in Agent 1's AMBIGUITY_LOG:
+- Add an `"x-review-needed"` extension field on the affected schema property.
+- Continue schema generation; do not halt.
+
 ## CONSTRAINTS
 - All enum values must match exactly the keys in the MACHINE_READABLE_BLOCK.
 - Do not add options not present in the source extraction.
-- If the extraction contains a [MISMATCH] flag, surface it as a schema comment.
 ```
 
 ---
@@ -95,3 +141,10 @@ Return three labeled JSON blocks:
 Agent 2 outputs all three schemas to Agent 3.
 Agent 3 will use NODULE_INPUT_SCHEMA and FULL_VOCABULARY to construct the system prompt.
 Agent 4 will use CLASSIFICATION_OUTPUT_SCHEMA to validate few-shot example outputs.
+
+If Agent 2 halted with a SCHEMA_ERROR, the orchestrator must surface this to the
+human operator and abort the pipeline — Agent 3 must not run on incomplete input.
+
+If Agent 2 produced a SCHEMA_WARNING, Agent 3 must propagate the warning into its
+artifact and Agent 4 must treat the warned sections as MAJOR findings requiring
+correction before APPROVED status can be reached.

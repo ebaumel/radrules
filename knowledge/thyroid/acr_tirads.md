@@ -296,6 +296,7 @@ scoring_method: point_sum
 features:
   composition:
     type: single_select
+    required: true
     options:
       cystic_or_almost_cystic: 0
       spongiform: 0
@@ -305,6 +306,7 @@ features:
 
   echogenicity:
     type: single_select
+    required: true
     options:
       anechoic: 0
       hyperechoic_or_isoechoic: 1
@@ -314,12 +316,14 @@ features:
 
   shape:
     type: single_select
+    required: true
     options:
       wider_than_tall: 0
       taller_than_wide: 3
 
   margin:
     type: single_select
+    required: true
     options:
       smooth: 0
       ill_defined: 0
@@ -329,6 +333,7 @@ features:
 
   echogenic_foci:
     type: multi_select
+    required: false
     scoring: sum_all_present
     options:
       none_or_large_comet_tail: 0
@@ -356,8 +361,8 @@ categories:
   TR5: {min_points: 7, max_points: null, risk: "highly_suspicious", malignancy_risk: "> 20%"}
 
 management:
-  TR1: {fna_mm: null,  followup_mm: null, no_action: always}
-  TR2: {fna_mm: null,  followup_mm: null, no_action: always}
+  TR1: {fna_mm: null, followup_mm: null}
+  TR2: {fna_mm: null, followup_mm: null}
   TR3: {fna_mm: 25,    followup_mm: 15}
   TR4: {fna_mm: 15,    followup_mm: 10}
   TR5: {fna_mm: 10,    followup_mm: 5}

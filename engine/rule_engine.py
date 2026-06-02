@@ -157,6 +157,7 @@ class RuleEngine:
         self,
         features: dict,
         nodule_size_mm: Optional[float] = None,
+        ambiguous_features: Optional[dict[str, list[str]]] = None,
     ) -> ClassificationResult:
         """
         Classify a nodule given its feature values.
@@ -174,6 +175,11 @@ class RuleEngine:
                         }
             nodule_size_mm: maximum nodule diameter in mm. Used to determine
                             whether FNA/follow-up thresholds are met. Optional.
+            ambiguous_features: dict mapping feature names to a list of candidate
+                                option keys when the examiner is uncertain. The
+                                engine selects the highest-point option (conservative)
+                                and flags the uncertainty. Example:
+                                  {"echogenicity": ["hyperechoic_or_isoechoic", "hypoechoic"]}
 
         Returns:
             ClassificationResult
@@ -208,8 +214,25 @@ class RuleEngine:
             options = feat_spec.get("options", {})
             value = features.get(feat_name)
 
+            # Ambiguity default: resolve before the None check so an ambiguous
+            # feature omitted from `features` is still scored conservatively.
+            if ambiguous_features and feat_name in ambiguous_features:
+                candidates = ambiguous_features[feat_name]
+                value = max(candidates, key=lambda v: options.get(v, 0))
+                special_rules_applied.append(
+                    f"Ambiguity Default: '{feat_name}' uncertain between "
+                    f"{candidates} — selected '{value}' (highest points)"
+                )
+                flags.append(
+                    f"Ambiguity: '{feat_name}' was uncertain; conservative "
+                    f"option '{value}' selected"
+                )
+
             if value is None:
-                flags.append(f"Feature '{feat_name}' not provided — scored as 0")
+                if feat_spec.get("required", True):
+                    flags.append(
+                        f"Required feature '{feat_name}' not provided — scored as 0"
+                    )
                 breakdown[feat_name] = 0
                 continue
 
@@ -221,16 +244,26 @@ class RuleEngine:
             elif feat_type == "multi_select":
                 if isinstance(value, str):
                     value = [value]
+                elif not isinstance(value, list):
+                    flags.append(
+                        f"Invalid type for '{feat_name}': expected list or str, "
+                        f"got {type(value).__name__} — scored as 0"
+                    )
+                    breakdown[feat_name] = 0
+                    total += 0
+                    continue
                 pts = self._score_multi(feat_name, value, options, flags)
                 breakdown[feat_name] = pts
                 total += pts
 
         # --- Step 3: Score gap rule (total == 1 → TR2) ---
+        effective_total = total
         if total == 1:
+            effective_total = 2
             special_rules_applied.append("Score Gap Rule: score of 1 classified as TR2")
 
         # --- Step 4: Map to category ---
-        category = self._map_to_category(total)
+        category = self._map_to_category(effective_total)
         cat_spec = self._categories[category]
         mgmt = self._resolve_management(category, nodule_size_mm)
 
@@ -284,15 +317,13 @@ class RuleEngine:
         return total
 
     def _map_to_category(self, total: int) -> str:
-        # Score gap: treat 1 as 2 (TR2)
-        effective = total if total != 1 else 2
         for cat, spec in self._categories.items():
             min_pts = spec["min_points"]
             max_pts = spec["max_points"]
             if max_pts is None:
-                if effective >= min_pts:
+                if total >= min_pts:
                     return cat
-            elif min_pts <= effective <= max_pts:
+            elif min_pts <= total <= max_pts:
                 return cat
         return "TR5"  # fallback for very high scores
 
@@ -309,14 +340,17 @@ class RuleEngine:
             fna_recommended = False
             followup_recommended = False
         elif nodule_size_mm is None:
-            fna_recommended = None   # unknown — size not provided
+            fna_recommended = None
             followup_recommended = None
+        elif nodule_size_mm >= fna_threshold:
+            fna_recommended = True
+            followup_recommended = False
+        elif followup_threshold is not None and nodule_size_mm >= followup_threshold:
+            fna_recommended = False
+            followup_recommended = True
         else:
-            fna_recommended = nodule_size_mm >= fna_threshold
-            followup_recommended = (
-                (not fna_recommended) and (nodule_size_mm >= followup_threshold)
-                if followup_threshold is not None else False
-            )
+            fna_recommended = False
+            followup_recommended = False
 
         return {
             "fna_recommended": fna_recommended,

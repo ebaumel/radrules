@@ -27,6 +27,8 @@ from typing import Optional
 
 import anthropic
 
+from engine.rule_engine import KnowledgeFileParser
+
 # ---------------------------------------------------------------------------
 # Agent configuration (mirrors agent md front matter)
 # ---------------------------------------------------------------------------
@@ -48,7 +50,7 @@ AGENT_CONFIG = {
     },
     "prompt_engineer": {
         "md_file": "03_prompt_agent.md",
-        "temperature": 0.3,
+        "temperature": 0.1,  # low but non-zero: determinism matters, slight variation aids phrasing
         "model": "claude-opus-4-6",
         "max_tokens": 8192,
     },
@@ -132,9 +134,10 @@ def _load_system_prompt(agent_key: str) -> str:
 class AgentRunner:
     """Wraps a single Anthropic API call for one pipeline agent."""
 
-    def __init__(self, client: anthropic.Anthropic, agent_key: str):
+    def __init__(self, client: anthropic.Anthropic, agent_key: str, dry_run: bool = False):
         self._client = client
         self._key = agent_key
+        self._dry_run = dry_run
         cfg = AGENT_CONFIG[agent_key]
         self._system_prompt = _load_system_prompt(agent_key)
         self._temperature = cfg["temperature"]
@@ -144,6 +147,10 @@ class AgentRunner:
     def run(self, user_content: str, label: str = "") -> str:
         """Call the API and return the text response."""
         tag = label or self._key
+
+        if self._dry_run:
+            return self._dry_run_response(tag, user_content)
+
         print(f"  [{tag}] calling {self._model} (temp={self._temperature}) ...", end=" ", flush=True)
         t0 = time.time()
 
@@ -161,6 +168,155 @@ class AgentRunner:
         tokens_out = response.usage.output_tokens
         print(f"done ({elapsed:.1f}s, {tokens_in}→{tokens_out} tokens)")
         return text
+
+    def _dry_run_response(self, label: str, user_content: str) -> str:
+        """Print a wiring summary and return a minimal stub response."""
+        sp_lines = self._system_prompt.count("\n")
+        uc_lines = user_content.count("\n")
+        sp_chars = len(self._system_prompt)
+        uc_chars = len(user_content)
+
+        print(f"  [{label}] DRY RUN — {self._model} (temp={self._temperature})")
+        print(f"    system prompt : {sp_lines} lines, {sp_chars:,} chars")
+        print(f"    user message  : {uc_lines} lines, {uc_chars:,} chars")
+        print(f"    sections      : {_summarise_sections(user_content)}")
+
+        return _DRY_RUN_STUBS[self._key]
+
+
+def _summarise_sections(text: str) -> str:
+    """Return a comma-separated list of ## section headers found in text."""
+    headers = re.findall(r"^## (.+)", text, re.MULTILINE)
+    return ", ".join(headers) if headers else "(none)"
+
+
+# Minimal stub responses — realistic enough for the orchestrator to parse
+# all control-flow signals without making any API calls.
+_DRY_RUN_STUBS: dict[str, str] = {
+    "intake": """\
+# SYSTEM_METADATA
+[DRY RUN] system: acr_tirads, version: 2017, organ: thyroid, modality: ultrasound
+
+# FEATURE_CATEGORIES
+[DRY RUN] composition (single_select), echogenicity (single_select),
+shape (single_select), margin (single_select), echogenic_foci (multi_select)
+
+# CLASSIFICATION_CATEGORIES
+[DRY RUN] TR1=0, TR2=2, TR3=3, TR4=4–6, TR5=≥7
+
+# MANAGEMENT_RECOMMENDATIONS
+[DRY RUN] TR3: FNA≥25mm, FU≥15mm; TR4: FNA≥15mm, FU≥10mm; TR5: FNA≥10mm, FU≥5mm
+
+# SPECIAL_RULES
+[DRY RUN] spongiform_override, score_gap, ambiguity_default
+
+# AMBIGUITY_POLICY
+[DRY RUN] Select higher-point option when uncertain; flag in output.
+
+# MACHINE_READABLE_BLOCK
+[DRY RUN — verbatim copy would appear here]
+
+# COMPLETENESS_SCORE
+95 — all sections present, no mismatches detected.
+
+# AMBIGUITY_LOG
+No issues found.
+
+# SEED_TEST_CASES
+[DRY RUN — generated test cases would appear here]
+""",
+
+    "schema": """\
+[DRY RUN] Schema generation skipped.
+
+```json NODULE_INPUT_SCHEMA
+{"$schema": "http://json-schema.org/draft-07/schema#", "type": "object",
+ "properties": {"composition": {"type": "string"}, "echogenic_foci": {"type": "array"}},
+ "x-dry-run": true}
+```
+
+```json CLASSIFICATION_OUTPUT_SCHEMA
+{"$schema": "http://json-schema.org/draft-07/schema#", "type": "object",
+ "properties": {"category": {"type": "string"}, "total_points": {"type": "integer"}},
+ "x-dry-run": true}
+```
+
+```json FULL_VOCABULARY
+{"composition": [{"key": "solid_or_almost_solid", "label": "Solid or Almost Solid", "points": 2}],
+ "x-dry-run": true}
+```
+""",
+
+    "prompt_engineer": """\
+[DRY RUN] System prompt artifact (Artifact A) would appear here.
+
+## ARTIFACT B
+[DRY RUN] Few-shot examples would appear here.
+""",
+
+    "validator": """\
+# VALIDATION_REPORT
+
+## APPROVAL_STATUS: APPROVED
+
+## DIMENSION_SCORES
+| Dimension            | Score | Weight | Weighted |
+|----------------------|-------|--------|---------|
+| Clinical Accuracy    | 95    | 35%    | 33.25   |
+| Schema Integrity     | 95    | 20%    | 19.00   |
+| Prompt Completeness  | 90    | 20%    | 18.00   |
+| Safety & Compliance  | 100   | 15%    | 15.00   |
+| AI Optimization      | 90    | 5%     | 4.50    |
+| Coverage Completeness| 95    | 5%     | 4.75    |
+| **FINAL SCORE**      |       |        | **94.50** |
+
+## CRITICAL_FINDINGS
+None.
+
+## MAJOR_FINDINGS
+None (dry run — no actual validation performed).
+
+## MINOR_FINDINGS
+None.
+
+## STRESS_TEST_RESULTS
+[DRY RUN — stress tests skipped]
+
+## CORRECTION_DIRECTIVES
+None.
+
+## APPROVAL_RATIONALE
+Dry run — no real validation was performed. This stub response allows the
+orchestrator to exercise all wiring through Agent 5.
+""",
+
+    "formatter": """\
+=== ARTIFACT_01_SYSTEM_PROMPT.md ===
+[DRY RUN] Final system prompt would appear here.
+=== END ARTIFACT_01 ===
+
+=== ARTIFACT_02_SCHEMAS.json ===
+{"dry_run": true}
+=== END ARTIFACT_02 ===
+
+=== ARTIFACT_03_FEW_SHOT_EXAMPLES.md ===
+[DRY RUN] Few-shot examples would appear here.
+=== END ARTIFACT_03 ===
+
+=== ARTIFACT_04_DECISION_TREE.md ===
+[DRY RUN] Decision tree would appear here.
+=== END ARTIFACT_04 ===
+
+=== DELIVERY_SUMMARY ===
+- Artifacts delivered: 4
+- Validation status: APPROVED
+- Validation score: 94.50
+- Corrections applied: 0
+- Stress tests passed: DRY RUN
+- Token count (Artifact 01): DRY RUN
+=== END DELIVERY_SUMMARY ===
+""",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -238,12 +394,14 @@ class Pipeline:
         output_dir: Optional[str | Path] = None,
         stress_test_file: Optional[str | Path] = None,
         api_key: Optional[str] = None,
+        dry_run: bool = False,
     ):
         self._kf_path = Path(knowledge_file)
         if not self._kf_path.exists():
             raise FileNotFoundError(f"Knowledge file not found: {self._kf_path}")
 
         self._stress_test_path = Path(stress_test_file) if stress_test_file else None
+        self._dry_run = dry_run
 
         self._client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
         self._knowledge_text: str | None = None  # cached on first read
@@ -255,6 +413,28 @@ class Pipeline:
         )
 
         self._state = PipelineState(knowledge_file=self._kf_path, slug=slug)
+        self._validate_knowledge_file()
+
+    # ------------------------------------------------------------------
+    # Knowledge file validation
+    # ------------------------------------------------------------------
+
+    def _validate_knowledge_file(self) -> None:
+        """Fail fast if the file is not a valid RadRules knowledge file."""
+        raw = self._kf_path.read_text(encoding="utf-8")
+
+        if not raw.startswith("---"):
+            raise ValueError(
+                f"{self._kf_path.name} is missing YAML front matter. "
+                "RadRules knowledge files must begin with a '---' front matter block."
+            )
+
+        try:
+            KnowledgeFileParser(self._kf_path).machine_block
+        except ValueError as exc:
+            raise ValueError(
+                f"{self._kf_path.name} is not a valid RadRules knowledge file: {exc}"
+            ) from exc
 
     # ------------------------------------------------------------------
     # Public API
@@ -268,6 +448,16 @@ class Pipeline:
         self._run_agent1()
         self._run_agent2()
         self._run_agent3_4_loop()
+
+        if self._state.approval_status == "ESCALATED":
+            self._save_escalation_report()
+            state = self._state
+            print(f"\nPipeline halted (escalated) in {state.elapsed()}")
+            print(f"  Status:  {state.approval_status}")
+            print(f"  Cycles:  {state.feedback_cycles}")
+            print(f"  Report:  {self._output_dir}/ESCALATION_REPORT.md")
+            return state
+
         self._run_agent5()
         self._save_outputs()
 
@@ -290,7 +480,7 @@ class Pipeline:
 
     def _run_agent1(self):
         print("\nAgent 1 — Intake & Extraction")
-        runner = AgentRunner(self._client, "intake")
+        runner = AgentRunner(self._client, "intake", self._dry_run)
 
         knowledge_text = self._knowledge_file_text()
         user_msg = f"## KNOWLEDGE_FILE\n\n{knowledge_text}"
@@ -305,7 +495,7 @@ class Pipeline:
 
     def _run_agent2(self):
         print("\nAgent 2 — Schema Architect")
-        runner = AgentRunner(self._client, "schema")
+        runner = AgentRunner(self._client, "schema", self._dry_run)
 
         user_msg = (
             "## AGENT_1_OUTPUT\n\n"
@@ -316,6 +506,12 @@ class Pipeline:
         self._state.agent2_output = runner.run(user_msg, "Agent 2")
         self._state.agent_timings["agent2"] = time.time() - t0
 
+        if "SCHEMA_GENERATION_HALTED" in self._state.agent2_output:
+            raise RuntimeError(
+                "Agent 2 halted — Agent 1 extraction is incomplete. "
+                "Review Agent 2 output for details before re-running."
+            )
+
     # ------------------------------------------------------------------
     # Agent 3 ↔ Agent 4 — Prompt Engineer + Validator feedback loop
     # ------------------------------------------------------------------
@@ -323,8 +519,8 @@ class Pipeline:
     def _run_agent3_4_loop(self):
         print("\nAgent 3/4 — Prompt Engineer ↔ Validator (max 3 cycles)")
 
-        runner3 = AgentRunner(self._client, "prompt_engineer")
-        runner4 = AgentRunner(self._client, "validator")
+        runner3 = AgentRunner(self._client, "prompt_engineer", self._dry_run)
+        runner4 = AgentRunner(self._client, "validator", self._dry_run)
 
         stress_tests = self._load_stress_tests()
 
@@ -361,8 +557,16 @@ class Pipeline:
             if status in APPROVED_STATUSES:
                 break
 
+            if "ESCALATION_STATUS: MAX_CYCLES_EXCEEDED" in self._state.agent4_output:
+                self._state.approval_status = "ESCALATED"
+                print(f"    ⚠ Escalation triggered — saving report and halting pipeline")
+                break
+
             if cycle == MAX_FEEDBACK_CYCLES:
-                print(f"    ⚠ Max cycles ({MAX_FEEDBACK_CYCLES}) reached — surfacing to human reviewer")
+                # Final cycle exhausted without APPROVED — should have produced an
+                # ESCALATION_REPORT, but guard here in case Agent 4 did not comply.
+                self._state.approval_status = "ESCALATED"
+                print(f"    ⚠ Max cycles ({MAX_FEEDBACK_CYCLES}) reached without approval — halting")
                 break
 
             # REJECTED — send correction directives back to Agent 3
@@ -421,8 +625,8 @@ class Pipeline:
             return default_path.read_text(encoding="utf-8")
 
         return (
-            "No stress test library found for this system. "
-            "Derive test cases from the knowledge file and validate against them."
+            "No pre-existing stress test file found for this system. "
+            "Use the SEED_TEST_CASES section from AGENT_1_OUTPUT as the stress test library."
         )
 
     # ------------------------------------------------------------------
@@ -431,7 +635,7 @@ class Pipeline:
 
     def _run_agent5(self):
         print("\nAgent 5 — Formatter")
-        runner = AgentRunner(self._client, "formatter")
+        runner = AgentRunner(self._client, "formatter", self._dry_run)
 
         user_msg = "\n\n---\n\n".join([
             "## AGENT_1_OUTPUT\n\n" + self._state.agent1_output,
@@ -448,6 +652,23 @@ class Pipeline:
     # ------------------------------------------------------------------
     # Output saving
     # ------------------------------------------------------------------
+
+    def _save_escalation_report(self):
+        """Write the escalation report and debug intermediates to disk."""
+        self._output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = self._output_dir / "ESCALATION_REPORT.md"
+        report_path.write_text(self._state.agent4_output, encoding="utf-8")
+
+        debug_dir = self._output_dir / "_debug"
+        debug_dir.mkdir(exist_ok=True)
+        for name, text in [
+            ("agent1_output.md", self._state.agent1_output),
+            ("agent2_output.md", self._state.agent2_output),
+            ("agent3_output_a.md", self._state.agent3_output_a),
+            ("agent3_output_b.md", self._state.agent3_output_b),
+            ("agent4_escalation_report.md", self._state.agent4_output),
+        ]:
+            (debug_dir / name).write_text(text, encoding="utf-8")
 
     def _save_outputs(self):
         """Parse Agent 5's delimited artifacts and write to disk."""

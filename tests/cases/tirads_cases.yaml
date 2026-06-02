@@ -210,6 +210,114 @@ cases:
       margin: 0
       echogenic_foci: 0
 
+  - id: TC-09
+    description: >
+      Solid nodule where echogenicity is uncertain between hyperechoic/isoechoic (1 pt)
+      and hypoechoic (2 pts). Ambiguity default must select hypoechoic (conservative).
+    trap: >
+      Tests Special Rule 3 (Ambiguity Default). A common error is to pick the
+      lower-point option or average the values. Must pick the highest-point
+      candidate and flag the uncertainty.
+    features:
+      composition: solid_or_almost_solid
+      shape: wider_than_tall
+      margin: smooth
+      echogenic_foci:
+        - none_or_large_comet_tail
+    ambiguous_features:
+      echogenicity:
+        - hyperechoic_or_isoechoic
+        - hypoechoic
+    nodule_size_mm: 12
+    expected_points: 4
+    expected_category: TR4
+    expected_fna_recommended: false
+    expected_special_rules:
+      - "Ambiguity Default"
+    point_breakdown:
+      composition: 2
+      echogenicity: 2
+      shape: 0
+      margin: 0
+      echogenic_foci: 0
+
+  - id: TC-10
+    description: >
+      Invalid type passed for echogenic_foci (a dict instead of a list or string).
+      Engine must flag the error and score 0 rather than raise an exception.
+    trap: >
+      Tests multi-select type guard. Without validation, passing a non-list/str
+      value crashes the scorer. With it, the case degrades gracefully to 0 pts
+      for that feature and appends a flag.
+    features:
+      composition: solid_or_almost_solid
+      echogenicity: hypoechoic
+      shape: wider_than_tall
+      margin: smooth
+      echogenic_foci: {bad: "input"}
+    nodule_size_mm: 12
+    expected_points: 4
+    expected_category: TR4
+    expected_fna_recommended: false
+    expected_special_rules: []
+    point_breakdown:
+      composition: 2
+      echogenicity: 2
+      shape: 0
+      margin: 0
+      echogenic_foci: 0
+
+  - id: TC-11
+    description: >
+      Solid, hypoechoic, wider-than-tall, smooth nodule with echogenic_foci omitted entirely.
+      Since echogenic_foci is optional, the engine must score it as 0 with no flag.
+    trap: >
+      Tests that omitting an optional feature silently scores 0 rather than
+      appending an error flag. A common mistake would be to flag all missing
+      features identically regardless of required/optional status.
+    features:
+      composition: solid_or_almost_solid
+      echogenicity: hypoechoic
+      shape: wider_than_tall
+      margin: smooth
+    nodule_size_mm: 12
+    expected_points: 4
+    expected_category: TR4
+    expected_fna_recommended: false
+    expected_special_rules: []
+    point_breakdown:
+      composition: 2
+      echogenicity: 2
+      shape: 0
+      margin: 0
+      echogenic_foci: 0
+
+  - id: TC-12
+    description: >
+      All features provided except composition (required). Engine must append
+      a required-feature flag and score composition as 0.
+    trap: >
+      Tests that a missing required feature produces a flag. The total score
+      reflects 0 for composition, but the flag must be present.
+    features:
+      echogenicity: hypoechoic
+      shape: wider_than_tall
+      margin: smooth
+      echogenic_foci:
+        - none_or_large_comet_tail
+    nodule_size_mm: 12
+    expected_points: 2
+    expected_category: TR2
+    expected_fna_recommended: false
+    expected_special_rules: []
+    expected_flags:
+      - "Required feature 'composition' not provided"
+    point_breakdown:
+      echogenicity: 2
+      shape: 0
+      margin: 0
+      echogenic_foci: 0
+
   - id: TC-08
     description: >
       Solid nodule with extrathyroidal extension and punctate echogenic foci.

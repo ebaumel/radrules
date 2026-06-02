@@ -3,7 +3,7 @@ title: RadRules Pipeline — Agent 3: Prompt Engineer
 type: agent_system_prompt
 agent_role: prompt_engineer
 pipeline_position: 3
-temperature: 0.3
+temperature: 0.1
 context_window: 128k
 model_recommendation: claude-opus-4-6
 version: 1.0
@@ -131,3 +131,9 @@ prompt completeness, safety, and few-shot correctness.
 If Agent 4 returns REJECTED or APPROVED_WITH_REVISIONS, Agent 3 receives the
 correction directives via the FEEDBACK input and produces a revised version.
 Maximum revision cycles: 3.
+
+If the pipeline reaches 3 cycles without APPROVED status, Agent 4 emits an
+ESCALATION_REPORT. Agent 3 does not receive a 4th FEEDBACK call. The pipeline
+halts and the escalation report is written to disk for human review. Agent 3 is
+not at fault for an escalation — the escalation report documents the dispute so
+a human can resolve it and restart the pipeline.

@@ -43,11 +43,16 @@ def main():
         "--api-key", default=None,
         help="Anthropic API key (default: ANTHROPIC_API_KEY env var)"
     )
+    parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Print agent inputs and wiring without making any API calls"
+    )
     args = parser.parse_args()
 
     api_key = args.api_key or os.environ.get("ANTHROPIC_API_KEY")
-    if not api_key:
+    if not api_key and not args.dry_run:
         print("ERROR: No API key. Set ANTHROPIC_API_KEY or pass --api-key.")
+        print("       To test without an API key, use --dry-run.")
         sys.exit(1)
 
     try:
@@ -56,6 +61,7 @@ def main():
             output_dir=args.output,
             stress_test_file=args.stress_tests,
             api_key=api_key,
+            dry_run=args.dry_run,
         )
         state = pipeline.run()
     except FileNotFoundError as e:

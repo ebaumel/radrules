@@ -64,7 +64,7 @@ AGENT_CONFIG = {
         "md_file": "05_formatter_agent.md",
         "temperature": 0.2,
         "model": "claude-opus-4-6",
-        "max_tokens": 16384,
+        "max_tokens": 32768,
     },
 }
 
@@ -72,6 +72,10 @@ MAX_FEEDBACK_CYCLES = 3
 
 # Approval statuses that allow the pipeline to proceed
 APPROVED_STATUSES = {"APPROVED", "APPROVED_WITH_REVISIONS"}
+
+# Anthropic pricing (USD per million tokens) — update when pricing changes
+_INPUT_COST_PER_MTOK  = 15.00   # claude-opus-4-6 input
+_OUTPUT_COST_PER_MTOK = 75.00   # claude-opus-4-6 output
 
 
 # ---------------------------------------------------------------------------
@@ -143,6 +147,7 @@ class AgentRunner:
         self._temperature = cfg["temperature"]
         self._model = cfg["model"]
         self._max_tokens = cfg["max_tokens"]
+        self._calls: list[tuple[str, int, int]] = []  # (label, input_tokens, output_tokens)
 
     def run(self, user_content: str, label: str = "") -> str:
         """Call the API and return the text response."""
@@ -154,20 +159,30 @@ class AgentRunner:
         print(f"  [{tag}] calling {self._model} (temp={self._temperature}) ...", end=" ", flush=True)
         t0 = time.time()
 
-        response = self._client.messages.create(
+        with self._client.messages.stream(
             model=self._model,
             max_tokens=self._max_tokens,
             temperature=self._temperature,
             system=self._system_prompt,
             messages=[{"role": "user", "content": user_content}],
-        )
+        ) as stream:
+            text = stream.get_final_text()
+            final = stream.get_final_message()
 
         elapsed = time.time() - t0
-        text = response.content[0].text
-        tokens_in = response.usage.input_tokens
-        tokens_out = response.usage.output_tokens
-        print(f"done ({elapsed:.1f}s, {tokens_in}→{tokens_out} tokens)")
+        tokens_in = final.usage.input_tokens
+        tokens_out = final.usage.output_tokens
+        self._calls.append((tag, tokens_in, tokens_out))
+        print(f"done ({elapsed:.1f}s, {tokens_in:,}→{tokens_out:,} tokens)")
         return text
+
+    def usage_summary(self) -> dict:
+        """Return per-call and cumulative token counts."""
+        return {
+            "calls": self._calls,
+            "total_input": sum(c[1] for c in self._calls),
+            "total_output": sum(c[2] for c in self._calls),
+        }
 
     def _dry_run_response(self, label: str, user_content: str) -> str:
         """Print a wiring summary and return a minimal stub response."""
@@ -175,11 +190,14 @@ class AgentRunner:
         uc_lines = user_content.count("\n")
         sp_chars = len(self._system_prompt)
         uc_chars = len(user_content)
+        est_in = (sp_chars + uc_chars) // 4
+        est_out = self._max_tokens // 4  # rough midpoint estimate
 
         print(f"  [{label}] DRY RUN — {self._model} (temp={self._temperature})")
         print(f"    system prompt : {sp_lines} lines, {sp_chars:,} chars")
         print(f"    user message  : {uc_lines} lines, {uc_chars:,} chars")
         print(f"    sections      : {_summarise_sections(user_content)}")
+        print(f"    ~est. tokens  : {est_in:,} in / {est_out:,} out")
 
         return _DRY_RUN_STUBS[self._key]
 
@@ -451,6 +469,8 @@ class Pipeline:
 
         if self._state.approval_status == "ESCALATED":
             self._save_escalation_report()
+            report = self._report_token_usage()
+            (self._output_dir / "TOKEN_REPORT.md").write_text(report.strip(), encoding="utf-8")
             state = self._state
             print(f"\nPipeline halted (escalated) in {state.elapsed()}")
             print(f"  Status:  {state.approval_status}")
@@ -460,6 +480,9 @@ class Pipeline:
 
         self._run_agent5()
         self._save_outputs()
+        report = self._report_token_usage()
+        (self._output_dir / "TOKEN_REPORT.md").write_text(report.strip(), encoding="utf-8")
+        print(f"  Saved: TOKEN_REPORT.md")
 
         state = self._state
         print(f"\nPipeline complete in {state.elapsed()}")
@@ -480,13 +503,13 @@ class Pipeline:
 
     def _run_agent1(self):
         print("\nAgent 1 — Intake & Extraction")
-        runner = AgentRunner(self._client, "intake", self._dry_run)
+        self._runner1 = AgentRunner(self._client, "intake", self._dry_run)
 
         knowledge_text = self._knowledge_file_text()
         user_msg = f"## KNOWLEDGE_FILE\n\n{knowledge_text}"
 
         t0 = time.time()
-        self._state.agent1_output = runner.run(user_msg, "Agent 1")
+        self._state.agent1_output = self._runner1.run(user_msg, "Agent 1")
         self._state.agent_timings["agent1"] = time.time() - t0
 
     # ------------------------------------------------------------------
@@ -495,7 +518,7 @@ class Pipeline:
 
     def _run_agent2(self):
         print("\nAgent 2 — Schema Architect")
-        runner = AgentRunner(self._client, "schema", self._dry_run)
+        self._runner2 = AgentRunner(self._client, "schema", self._dry_run)
 
         user_msg = (
             "## AGENT_1_OUTPUT\n\n"
@@ -503,7 +526,7 @@ class Pipeline:
         )
 
         t0 = time.time()
-        self._state.agent2_output = runner.run(user_msg, "Agent 2")
+        self._state.agent2_output = self._runner2.run(user_msg, "Agent 2")
         self._state.agent_timings["agent2"] = time.time() - t0
 
         if "SCHEMA_GENERATION_HALTED" in self._state.agent2_output:
@@ -519,8 +542,8 @@ class Pipeline:
     def _run_agent3_4_loop(self):
         print("\nAgent 3/4 — Prompt Engineer ↔ Validator (max 3 cycles)")
 
-        runner3 = AgentRunner(self._client, "prompt_engineer", self._dry_run)
-        runner4 = AgentRunner(self._client, "validator", self._dry_run)
+        self._runner3 = AgentRunner(self._client, "prompt_engineer", self._dry_run)
+        self._runner4 = AgentRunner(self._client, "validator", self._dry_run)
 
         stress_tests = self._load_stress_tests()
 
@@ -533,7 +556,7 @@ class Pipeline:
             user_msg3 = self._build_agent3_input(feedback)
             label3 = f"Agent 3 (cycle {cycle})"
             t0 = time.time()
-            agent3_raw = runner3.run(user_msg3, label3)
+            agent3_raw = self._runner3.run(user_msg3, label3)
             self._state.agent_timings[f"agent3_cycle{cycle}"] = time.time() - t0
 
             # Split Agent 3 output into Artifact A and Artifact B
@@ -545,7 +568,7 @@ class Pipeline:
             user_msg4 = self._build_agent4_input(stress_tests)
             label4 = f"Agent 4 (cycle {cycle})"
             t0 = time.time()
-            self._state.agent4_output = runner4.run(user_msg4, label4)
+            self._state.agent4_output = self._runner4.run(user_msg4, label4)
             self._state.agent_timings[f"agent4_cycle{cycle}"] = time.time() - t0
 
             status, score = _parse_approval(self._state.agent4_output)
@@ -635,7 +658,7 @@ class Pipeline:
 
     def _run_agent5(self):
         print("\nAgent 5 — Formatter")
-        runner = AgentRunner(self._client, "formatter", self._dry_run)
+        self._runner5 = AgentRunner(self._client, "formatter", self._dry_run)
 
         user_msg = "\n\n---\n\n".join([
             "## AGENT_1_OUTPUT\n\n" + self._state.agent1_output,
@@ -646,7 +669,7 @@ class Pipeline:
         ])
 
         t0 = time.time()
-        self._state.agent5_output = runner.run(user_msg, "Agent 5")
+        self._state.agent5_output = self._runner5.run(user_msg, "Agent 5")
         self._state.agent_timings["agent5"] = time.time() - t0
 
     # ------------------------------------------------------------------
@@ -703,3 +726,44 @@ class Pipeline:
             (debug_dir / name).write_text(text, encoding="utf-8")
 
         print(f"  Debug outputs → {debug_dir.name}/")
+
+    def _report_token_usage(self) -> str:
+        """Build, print, and return the token usage report text."""
+        runners = [
+            ("Agent 1 (Intake)    ", getattr(self, "_runner1", None)),
+            ("Agent 2 (Schema)    ", getattr(self, "_runner2", None)),
+            ("Agent 3 (Prompt Eng)", getattr(self, "_runner3", None)),
+            ("Agent 4 (Validator) ", getattr(self, "_runner4", None)),
+            ("Agent 5 (Formatter) ", getattr(self, "_runner5", None)),
+        ]
+
+        lines: list[str] = ["", "Token Usage", "-" * 54]
+        total_in = total_out = 0
+
+        for label, runner in runners:
+            if runner is None:
+                continue
+            u = runner.usage_summary()
+            tin, tout = u["total_input"], u["total_output"]
+            total_in += tin
+            total_out += tout
+            cycles = len(u["calls"])
+            cycle_note = f"  [{cycles} calls]" if cycles > 1 else ""
+            if tin == 0 and tout == 0:
+                lines.append(f"  {label}:  (dry run){cycle_note}")
+            else:
+                lines.append(f"  {label}:  {tin:>8,} in / {tout:>7,} out{cycle_note}")
+
+        lines.append("-" * 54)
+        if total_in == 0 and total_out == 0:
+            lines.append("  Total:                (dry run — no API calls)")
+        else:
+            cost_in  = total_in  / 1_000_000 * _INPUT_COST_PER_MTOK
+            cost_out = total_out / 1_000_000 * _OUTPUT_COST_PER_MTOK
+            cost_total = cost_in + cost_out
+            lines.append(f"  Total:               {total_in:>8,} in / {total_out:>7,} out")
+            lines.append(f"  Est. cost:           ${cost_in:.4f} in + ${cost_out:.4f} out = ${cost_total:.4f}")
+
+        report = "\n".join(lines)
+        print(report)
+        return report

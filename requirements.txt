@@ -2,6 +2,7 @@
 #
 # Core runtime (rule engine + prompt compiler)
 PyYAML>=6.0
+python-dotenv>=1.0
 
 # Pipeline orchestration (Layer 3 — 5-agent workflow)
 anthropic>=0.40

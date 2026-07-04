@@ -434,16 +434,16 @@ Wider-than-tall. Lobulated margins. No echogenic foci.
 | **Total**        |                        | **5**  |
 
 **Classification:** TR4 — Moderately Suspicious (5–20% malignancy risk)
-**Recommendation:** Follow-up ultrasound (≥10 mm for FNA, ≥5 mm for follow-up in TR4 —
-wait, this is TR4: FNA ≥15 mm, follow-up ≥10 mm). At 0.8 cm (8 mm), below follow-up
-threshold → no immediate action per strict ACR guidelines, but clinical context matters.
-**Teaching point:** TR4 does not automatically mean biopsy. Size thresholds determine action.
-An 8 mm TR4 nodule may not meet the follow-up threshold depending on the specific TR4
-guidelines applied. Confirm size precisely.
+**Recommendation:** No immediate action. TR4 thresholds are FNA ≥ 15 mm and follow-up
+ultrasound ≥ 10 mm. At 0.8 cm (8 mm) the nodule falls below both, so neither FNA nor
+surveillance is indicated under ACR TI-RADS 2017.
+**Teaching point:** TR4 does not automatically mean biopsy. Size thresholds determine action:
+an 8 mm TR4 nodule is below the 10 mm follow-up threshold and warrants no immediate action.
+Confirm size precisely, since a nodule just above 10 mm would flip to surveillance.
 
 ---
 
-### Example 4: TR2 — Multi-Type Echogenic Foci (Additive Scoring)
+### Example 4: TR5 — Multi-Type Echogenic Foci (Additive Scoring)
 
 **Clinical description:** 1.8 cm predominantly solid nodule. Isoechoic. Wider-than-tall.
 Smooth margins. Both macrocalcifications (1 pt) and punctate echogenic foci (3 pts) present.

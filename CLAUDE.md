@@ -7,13 +7,21 @@ files, then uses a 5-agent pipeline to compile them into production-ready LLM sy
 prompts.
 
 ## Current Phase
-**Phase 2 — Core engine complete, pipeline wired, first flaw audit done.**
+**Phase 2 — Core engine complete, pipeline wired, second flaw-fix pass done.**
 The rule engine, prompt compiler, and 5-agent orchestrator are all functional.
-A full audit of the initial codebase was completed and all identified issues resolved.
+Second audit-fix pass resolved 4 issues: valid model ID (claude-opus-4-8),
+APPROVED_WITH_REVISIONS now applies revisions before shipping, the validator
+scores stress cases through the deterministic RuleEngine instead of by hand, and
+the prompt compiler is now system-agnostic (special-rule steps driven by a `phase`
+field in the machine block). Remaining known items tracked in DECISIONS.md / audit:
+engine↔pipeline redundancy, _map_to_category TR5 fallback, regex-fragile approval
+parsing, deterministic prose↔machine-block cross-check, management-table schema coupling.
 
 ## Immediate Next Step
 Obtain an Anthropic API key and run the pipeline for real against
 `knowledge/thyroid/acr_tirads.md` to validate end-to-end agent output quality.
+The APPROVED_WITH_REVISIONS revision loop and RULE_ENGINE_RESULTS validation path
+can only be exercised against the live API — dry-run stubs a clean APPROVED.
 
 ## Project Structure
 ```

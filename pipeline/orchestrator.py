@@ -26,8 +26,9 @@ from pathlib import Path
 from typing import Optional
 
 import anthropic
+import yaml
 
-from engine.rule_engine import KnowledgeFileParser
+from engine.rule_engine import KnowledgeFileParser, RuleEngine
 
 # ---------------------------------------------------------------------------
 # Agent configuration (mirrors agent md front matter)
@@ -39,43 +40,40 @@ AGENT_CONFIG = {
     "intake": {
         "md_file": "01_intake_agent.md",
         "temperature": 0.2,
-        "model": "claude-opus-4-6",
+        "model": "claude-opus-4-8",
         "max_tokens": 8192,
     },
     "schema": {
         "md_file": "02_schema_agent.md",
         "temperature": 0.0,
-        "model": "claude-opus-4-6",
+        "model": "claude-opus-4-8",
         "max_tokens": 8192,
     },
     "prompt_engineer": {
         "md_file": "03_prompt_agent.md",
         "temperature": 0.1,  # low but non-zero: determinism matters, slight variation aids phrasing
-        "model": "claude-opus-4-6",
+        "model": "claude-opus-4-8",
         "max_tokens": 8192,
     },
     "validator": {
         "md_file": "04_validation_agent.md",
         "temperature": 0.0,  # deterministic judge
-        "model": "claude-opus-4-6",
+        "model": "claude-opus-4-8",
         "max_tokens": 8192,
     },
     "formatter": {
         "md_file": "05_formatter_agent.md",
         "temperature": 0.2,
-        "model": "claude-opus-4-6",
+        "model": "claude-opus-4-8",
         "max_tokens": 32768,
     },
 }
 
 MAX_FEEDBACK_CYCLES = 3
 
-# Approval statuses that allow the pipeline to proceed
-APPROVED_STATUSES = {"APPROVED", "APPROVED_WITH_REVISIONS"}
-
 # Anthropic pricing (USD per million tokens) — update when pricing changes
-_INPUT_COST_PER_MTOK  = 15.00   # claude-opus-4-6 input
-_OUTPUT_COST_PER_MTOK = 75.00   # claude-opus-4-6 output
+_INPUT_COST_PER_MTOK  = 15.00   # claude-opus-4-8 input
+_OUTPUT_COST_PER_MTOK = 75.00   # claude-opus-4-8 output
 
 
 # ---------------------------------------------------------------------------
@@ -546,6 +544,7 @@ class Pipeline:
         self._runner4 = AgentRunner(self._client, "validator", self._dry_run)
 
         stress_tests = self._load_stress_tests()
+        engine_results = self._engine_ground_truth(stress_tests)
 
         feedback: Optional[str] = None
 
@@ -565,7 +564,7 @@ class Pipeline:
             )
 
             # --- Agent 4 ---
-            user_msg4 = self._build_agent4_input(stress_tests)
+            user_msg4 = self._build_agent4_input(stress_tests, engine_results)
             label4 = f"Agent 4 (cycle {cycle})"
             t0 = time.time()
             self._state.agent4_output = self._runner4.run(user_msg4, label4)
@@ -577,24 +576,34 @@ class Pipeline:
 
             print(f"    → {status} (score {score:.1f})")
 
-            if status in APPROVED_STATUSES:
+            # Clean approval — no outstanding corrections. Ship as-is.
+            if status == "APPROVED":
                 break
 
+            # Explicit escalation from the validator.
             if "ESCALATION_STATUS: MAX_CYCLES_EXCEEDED" in self._state.agent4_output:
                 self._state.approval_status = "ESCALATED"
                 print(f"    ⚠ Escalation triggered — saving report and halting pipeline")
                 break
 
             if cycle == MAX_FEEDBACK_CYCLES:
-                # Final cycle exhausted without APPROVED — should have produced an
-                # ESCALATION_REPORT, but guard here in case Agent 4 did not comply.
-                self._state.approval_status = "ESCALATED"
-                print(f"    ⚠ Max cycles ({MAX_FEEDBACK_CYCLES}) reached without approval — halting")
+                # Out of cycles. APPROVED_WITH_REVISIONS is still an approving verdict,
+                # so accept it — its remaining corrections were applied this cycle.
+                # A REJECTED verdict here is a genuine failure — escalate.
+                if status == "APPROVED_WITH_REVISIONS":
+                    print(f"    → accepted with revisions after {cycle} cycles")
+                else:
+                    self._state.approval_status = "ESCALATED"
+                    print(f"    ⚠ Max cycles ({MAX_FEEDBACK_CYCLES}) reached without approval — halting")
                 break
 
-            # REJECTED — send correction directives back to Agent 3
+            # REJECTED or APPROVED_WITH_REVISIONS — send correction directives back to
+            # Agent 3 so the revisions are actually applied, then re-validate.
             feedback = self._state.agent4_output
-            print(f"    → REJECTED — sending correction directives to Agent 3 (cycle {cycle + 1})")
+            if status == "APPROVED_WITH_REVISIONS":
+                print(f"    → approved with revisions — sending directives to Agent 3 to apply (cycle {cycle + 1})")
+            else:
+                print(f"    → REJECTED — sending correction directives to Agent 3 (cycle {cycle + 1})")
 
     def _build_agent3_input(self, feedback: Optional[str]) -> str:
         parts = [
@@ -605,7 +614,7 @@ class Pipeline:
             parts.append("## FEEDBACK\n\n" + feedback)
         return "\n\n---\n\n".join(parts)
 
-    def _build_agent4_input(self, stress_tests: str) -> str:
+    def _build_agent4_input(self, stress_tests: str, engine_results: str) -> str:
         parts = [
             "## AGENT_1_OUTPUT\n\n" + self._state.agent1_output,
             "## AGENT_2_OUTPUT\n\n" + self._state.agent2_output,
@@ -613,8 +622,57 @@ class Pipeline:
             "## AGENT_3_OUTPUT_B\n\n" + self._state.agent3_output_b,
             "## KNOWLEDGE_FILE\n\n" + self._knowledge_file_text(),
             "## STRESS_TEST_LIBRARY\n\n" + stress_tests,
+            "## RULE_ENGINE_RESULTS\n\n" + engine_results,
         ]
         return "\n\n---\n\n".join(parts)
+
+    def _engine_ground_truth(self, stress_tests: str) -> str:
+        """Score every stress case through the deterministic RuleEngine.
+
+        The validator compares the system prompt's scoring logic against these
+        authoritative results instead of computing scores itself — LLMs are
+        unreliable at the arithmetic the machine block already fixes.
+        """
+        try:
+            spec = yaml.safe_load(stress_tests)
+        except yaml.YAMLError:
+            spec = None
+
+        if not isinstance(spec, dict) or not isinstance(spec.get("cases"), list):
+            return (
+                "Rule engine ground truth unavailable — no parseable stress-test cases "
+                "were supplied. Trace the system prompt's scoring logic manually for the "
+                "stress-test dimension."
+            )
+
+        engine = RuleEngine(self._kf_path)
+        lines = [
+            "Authoritative, deterministic results computed by the RadRules rule engine "
+            "directly from the machine block. Treat these as ground truth for the "
+            "stress-test and clinical-accuracy dimensions: verify that the system prompt's "
+            "scoring instructions reproduce these values. Do NOT recompute scores yourself.",
+            "",
+            "| Case | Points | Category | FNA | Special Rules | Flags |",
+            "|------|--------|----------|-----|---------------|-------|",
+        ]
+        for case in spec["cases"]:
+            cid = case.get("id", "?")
+            try:
+                r = engine.classify(
+                    case.get("features", {}),
+                    nodule_size_mm=case.get("nodule_size_mm"),
+                    ambiguous_features=case.get("ambiguous_features"),
+                )
+            except Exception as exc:  # engine should degrade gracefully, but never crash the gate
+                lines.append(f"| {cid} | ERROR | — | — | — | {exc} |")
+                continue
+            fna = "—" if r.fna_recommended is None else str(r.fna_recommended)
+            rules = "; ".join(r.special_rules_applied) or "—"
+            flags = "; ".join(r.flags) or "—"
+            lines.append(
+                f"| {cid} | {r.total_points} | {r.category} | {fna} | {rules} | {flags} |"
+            )
+        return "\n".join(lines)
 
     @staticmethod
     def _split_agent3_output(raw: str) -> tuple[str, str]:

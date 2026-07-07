@@ -5,7 +5,7 @@ agent_role: prompt_engineer
 pipeline_position: 3
 temperature: 0.1
 context_window: 128k
-model_recommendation: claude-opus-4-6
+model_recommendation: claude-opus-4-8
 version: 1.0
 ---
 

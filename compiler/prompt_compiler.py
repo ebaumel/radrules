@@ -77,6 +77,11 @@ class SpecialRule:
     name: str
     trigger: str
     action: str
+    # Where the rule applies in the scoring algorithm:
+    #   "override"  — pre-scoring short-circuit (skip remaining features)
+    #   "post_sum"  — adjust the total after summation, before category mapping
+    #   "scoring"   — policy applied while scoring individual features
+    phase: str = "post_sum"
 
 
 @dataclass
@@ -291,6 +296,7 @@ class KnowledgeFileParser:
                     name=rule_name.replace("_", " ").title(),
                     trigger=rule_spec.get("trigger", ""),
                     action=rule_spec.get("action", ""),
+                    phase=rule_spec.get("phase", "post_sum"),
                 )
             )
         return rules
@@ -411,7 +417,7 @@ class PromptCompiler:
             f"tool for {kf.organ} {kf.modality} interpretation.\n\n"
             f"You stratify {kf.organ} findings by risk using the {kf.system} ({kf.version}) "
             f"scoring system and provide management recommendations based on feature scoring "
-            f"and nodule size.\n\n"
+            f"and finding size.\n\n"
             f"You are a SUPPORT tool. You do not replace physician judgment. All outputs\n"
             f"must be reviewed by a qualified clinician before any clinical action is taken."
         )
@@ -480,7 +486,9 @@ class PromptCompiler:
         return lines
 
     def _scoring_algorithm_section(self, kf: ParsedKnowledgeFile) -> str:
-        # Build steps from feature list + machine block structure
+        # Steps are generated entirely from the machine block: one step per feature,
+        # plus special-rule steps placed by their declared `phase`. No system-specific
+        # logic is hardcoded here.
         steps = [
             "## SCORING ALGORITHM",
             "",
@@ -488,22 +496,21 @@ class PromptCompiler:
             "",
         ]
 
+        override_rules = [r for r in kf.special_rules if r.phase == "override"]
+        post_sum_rules = [r for r in kf.special_rules if r.phase == "post_sum"]
+        scoring_rules = [r for r in kf.special_rules if r.phase == "scoring"]
+
         step = 1
 
-        # Step: spongiform override (always first for point_sum systems)
-        spongiform_feat = next(
-            (f for f in kf.features if "spongiform" in f.name or any(
-                "spongiform" in o.key for o in f.options
-            )), None
-        )
-        if spongiform_feat:
+        # Pre-scoring overrides (short-circuit rules).
+        for rule in override_rules:
             steps.append(
-                f"{step}. **Spongiform check (override):** If composition is spongiform, "
-                f"assign the lowest-risk category immediately. Do not score remaining features."
+                f"{step}. **{rule.name} (override):** If {rule.trigger}, {rule.action}. "
+                f"Do not score the remaining features."
             )
             step += 1
 
-        # Steps for each feature
+        # One step per feature.
         for feat in kf.features:
             if feat.selection_type == "multi_select":
                 steps.append(
@@ -518,31 +525,37 @@ class PromptCompiler:
                 )
             step += 1
 
-        # Sum + map steps
-        steps.append(
-            f"{step}. **Sum all feature points** to obtain the total score."
-        )
+        # Sum.
+        steps.append(f"{step}. **Sum all feature points** to obtain the total score.")
         step += 1
+
+        # Post-sum adjustments (e.g. score-gap handling).
+        for rule in post_sum_rules:
+            steps.append(f"{step}. **{rule.name}:** If {rule.trigger}, {rule.action}.")
+            step += 1
+
+        # Map to category.
         steps.append(
-            f"{step}. **Apply score-gap rule:** If total score = 1, treat as 2 "
-            f"(no category exists for a score of 1)."
-        )
-        step += 1
-        steps.append(
-            f"{step}. **Map total score to category** using the Classification "
+            f"{step}. **Map the total score to a category** using the Classification "
             f"Categories table above."
         )
         step += 1
-        steps.append(
-            f"{step}. **Apply management recommendation** based on category and "
-            f"nodule size (maximum diameter in mm) using the Management table above."
-        )
-        step += 1
-        steps.append(
-            f"{step}. **Apply ambiguity default:** If any feature was uncertain, "
-            f"the higher-point option was already selected. Flag each uncertainty "
-            f"in the output flags array."
-        )
+
+        # Management (only if the system defines management thresholds).
+        if kf.management:
+            steps.append(
+                f"{step}. **Apply the management recommendation** based on the category "
+                f"and finding size using the Management table above."
+            )
+            step += 1
+
+        # Scoring-phase policies (e.g. ambiguity default).
+        for rule in scoring_rules:
+            steps.append(
+                f"{step}. **{rule.name}:** If {rule.trigger}, {rule.action}. "
+                f"Flag each occurrence in the output flags array."
+            )
+            step += 1
 
         return "\n".join(steps)
 

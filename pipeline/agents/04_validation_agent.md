@@ -5,7 +5,7 @@ agent_role: validation
 pipeline_position: 4
 temperature: 0.0
 context_window: 200k
-model_recommendation: claude-opus-4-6
+model_recommendation: claude-opus-4-8
 version: 1.0
 ---
 
@@ -41,6 +41,11 @@ Your temperature is 0.0 — you are a cold, deterministic judge, not a creative 
     2. The SEED_TEST_CASES section from AGENT_1_OUTPUT
     If STRESS_TEST_LIBRARY is absent or empty, extract test cases directly
     from the Examples section of KNOWLEDGE_FILE before proceeding.
+- RULE_ENGINE_RESULTS: authoritative points/category/FNA/special-rules/flags for each
+    stress case, computed deterministically by the RadRules rule engine from the machine
+    block. These are ground truth. Use them as the expected scores — do NOT recompute
+    scores yourself. If this section reports that ground truth is unavailable, fall back
+    to manual tracing for the stress-test dimension.
 
 ## VALIDATION PROTOCOL
 
@@ -56,8 +61,9 @@ Verify every point value in the system prompt against the KNOWLEDGE_FILE:
 - Every override rule in Agent 1 SPECIAL_RULES is present and correctly stated in the system prompt
 - Every multi-select feature in Agent 1 FEATURE_CATEGORIES is explicitly marked as multi-select
   with additive scoring (sum all present, do not take only the highest)
-- Manually compute each few-shot example using only the system prompt's scoring table —
-  compare to expected output
+- For each few-shot example, trace the system prompt's scoring instructions and confirm
+  they reproduce the corresponding case in RULE_ENGINE_RESULTS (the authoritative score).
+  The engine result is the expected output — do not derive expected scores by hand.
 
 Error severities:
   CRITICAL: Incorrect point value, wrong category threshold, any override rule from
@@ -150,8 +156,13 @@ Score: 0–100.
 ## STRESS TEST EXECUTION
 
 Run each case from STRESS_TEST_LIBRARY against the system prompt logic:
-- Manually trace through the system prompt's scoring instructions
-- Compare result to case's expected_points, expected_category, expected_special_rules
+- Trace through the system prompt's scoring instructions for the case's features
+- Compare the traced result to the case's row in RULE_ENGINE_RESULTS (authoritative
+  points, category, FNA, special rules, flags). The engine output is the ground truth;
+  do not compute expected scores yourself. If a case's STRESS_TEST_LIBRARY expected_*
+  values disagree with RULE_ENGINE_RESULTS, the engine result wins and the discrepancy
+  is itself a MAJOR finding (the stress-test file needs correction).
+- A case FAILS when the system prompt's traced logic cannot reproduce the engine result
 - Report PASS/FAIL per case with specific error if FAIL
 
 Classify each failing test case by severity:

@@ -346,12 +346,15 @@ special_rules:
   spongiform_override:
     trigger: "composition == spongiform"
     action: "assign TR1; skip remaining scoring"
+    phase: override      # pre-scoring short-circuit
   score_gap:
     trigger: "total_points == 1"
     action: "classify as TR2"
+    phase: post_sum      # adjust total after summation
   ambiguity_default:
     trigger: "feature_value is ambiguous"
     action: "select higher point option; flag uncertainty"
+    phase: scoring       # policy applied while scoring features
 
 categories:
   TR1: {min_points: 0, max_points: 0, risk: "benign", malignancy_risk: "< 1%"}

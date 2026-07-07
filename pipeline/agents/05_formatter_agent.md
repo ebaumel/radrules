@@ -5,7 +5,7 @@ agent_role: formatter
 pipeline_position: 5
 temperature: 0.2
 context_window: 200k
-model_recommendation: claude-opus-4-6
+model_recommendation: claude-opus-4-8
 version: 1.0
 ---
 

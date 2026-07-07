@@ -195,8 +195,25 @@ management:
   TR3: {fna_mm: 25, followup_mm: 15}
   TR4: {fna_mm: 15, followup_mm: 10}
   TR5: {fna_mm: 10, followup_mm: 5}
+special_rules:
+  spongiform_override:
+    trigger: "composition == spongiform"
+    action: "assign TR1; skip remaining scoring"
+    phase: override      # pre-scoring short-circuit (skip remaining features)
+  score_gap:
+    trigger: "total_points == 1"
+    action: "classify as TR2"
+    phase: post_sum      # adjust the total after summation, before category mapping
+  ambiguity_default:
+    trigger: "feature_value is ambiguous"
+    action: "select higher point option; flag uncertainty"
+    phase: scoring       # policy applied while scoring individual features
 ```
 ````
+
+Each rule's `phase` tells the prompt compiler where to place its step in the generated
+scoring algorithm. This keeps the compiler system-agnostic — it never hardcodes rule
+names or triggers. Valid values: `override`, `post_sum` (default), `scoring`.
 
 ### 9. Examples (minimum 3)
 

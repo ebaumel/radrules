@@ -5,7 +5,7 @@ agent_role: intake_extraction
 pipeline_position: 1
 temperature: 0.2
 context_window: 128k
-model_recommendation: claude-opus-4-6
+model_recommendation: claude-opus-4-8
 version: 1.0
 ---
 
